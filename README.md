@@ -166,6 +166,16 @@ Options: `ENABLE_CPU` (ON), `ENABLE_CUDA` (ON, builds CUDA and RTC), `ENABLE_HIP
 RTC plugin, needs CUDA ≥ 11.5). HIP and SYCL builds use the same toolchain setup as
 upstream (`find_package(HIP)` / `find_package(IntelSYCL)`).
 
+### Windows binaries with clang (cross-build from Linux)
+
+`tools/build-windows-clang.sh /path/to/AviSynthPlus/avs_core/include` builds
+`BM3DCPU_AVS.dll`, `BM3DCUDA_AVS.dll` and `BM3DCUDA_RTC_AVS.dll` with clang targeting
+MinGW-w64 (no MSVC), and puts them with the NVIDIA runtime DLLs they need
+(`cudart64_12.dll`, `nvrtc64_120_0.dll`, `nvrtc-builtins64_129.dll`, taken from
+NVIDIA's PyPI wheels) into `dist/x64`. The CUDA kernels are compiled by clang for
+sm_50, 61, 75, 86, 89 and 90, with PTX that newer GPUs compile when the plugin
+first loads. See the script header for the packages it needs.
+
 The GitHub Actions workflow `.github/workflows/windows.yml` builds the CPU, CUDA and
 RTC plugins for Windows x64. It runs only when started by hand; the release tag is
 typed in at run time (leave it empty to only build).

@@ -46,7 +46,7 @@ else()
 
     # Windows: same DLL name as the earlier AviSynth port, so it replaces it in place
     if (WIN32)
-        set_target_properties(bm3dcuda_rtc PROPERTIES OUTPUT_NAME "BM3DCUDA_RTC_AVS")
+        set_target_properties(bm3dcuda_rtc PROPERTIES OUTPUT_NAME "BM3DCUDA_RTC_AVS" PREFIX "")
     endif()
 
     install(TARGETS bm3dcuda_rtc

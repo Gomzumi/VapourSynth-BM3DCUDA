@@ -32,7 +32,7 @@ endif()
 
 # Windows: same DLL name as the earlier AviSynth port, so it replaces it in place
 if (WIN32)
-    set_target_properties(bm3dcpu PROPERTIES OUTPUT_NAME "BM3DCPU_AVS")
+    set_target_properties(bm3dcpu PROPERTIES OUTPUT_NAME "BM3DCPU_AVS" PREFIX "")
 endif()
 
 install(TARGETS bm3dcpu

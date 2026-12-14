@@ -27,7 +27,7 @@ target_compile_options(bm3dsycl PRIVATE -fsycl -fsycl-targets=spir64,spir64_gen)
 
 # Windows: same DLL name as the earlier AviSynth port, so it replaces it in place
 if (WIN32)
-    set_target_properties(bm3dsycl PROPERTIES OUTPUT_NAME "BM3DSYCL_AVS")
+    set_target_properties(bm3dsycl PROPERTIES OUTPUT_NAME "BM3DSYCL_AVS" PREFIX "")
 endif()
 
 install(TARGETS bm3dsycl

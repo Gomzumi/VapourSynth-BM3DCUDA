@@ -31,7 +31,7 @@ target_link_libraries(bm3dhip bm3dhip_source bm3dhip_kernel)
 
 # Windows: same DLL name as the earlier AviSynth port, so it replaces it in place
 if (WIN32)
-    set_target_properties(bm3dhip PROPERTIES OUTPUT_NAME "BM3DHIP_AVS")
+    set_target_properties(bm3dhip PROPERTIES OUTPUT_NAME "BM3DHIP_AVS" PREFIX "")
 endif()
 
 install(TARGETS bm3dhip
