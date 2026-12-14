@@ -32,6 +32,10 @@ cases = [
  ("cropped input spatial", "YUV420PS", ["BM3D:sigma=5,3"], "BM3D_CPU(src.AddBorders(16,0,8,0).Crop(16,0,-8,0), sigma=[5,3])"),
  ("cropped input temporal final", "YUV444PS", ["BM3Dv2:sigma=5;radius=1;chroma=1","BM3Dv2:clip=orig;ref=1;sigma=5;radius=1;chroma=1"],
    "c=src.AddBorders(16,0,8,0).Crop(16,0,-8,0)\nb=BM3Dv2_CPU(c, sigma=5, radius=1, chroma=true)\nBM3Dv2_CPU(c, ref=b, sigma=5, radius=1, chroma=true)"),
+ ("old form VAggregate(radius=1)", "YUV420PS", ["BM3Dv2:sigma=5,3;radius=1"], "BM3D_CPU(src, sigma=[5,3], radius=1).BM3D_VAggregate(radius=1)"),
+ ("old form VAggregate() via props", "YUV444PS", ["BM3Dv2:sigma=4;radius=2;chroma=1"], "BM3D_CPU(src, sigma=4, radius=2, chroma=true).BM3D_VAggregate()"),
+ ("old form final, MT", "Y32", ["BM3D:sigma=6;radius=2","VAggregate:src=1;planes=0","BM3D:clip=orig;ref=1;sigma=6;radius=2","VAggregate:src=1;planes=0"],
+   "b=BM3D_CPU(src, sigma=6, radius=2).BM3D_VAggregate(radius=2)\nBM3D_CPU(src, ref=b, sigma=6, radius=2).BM3D_VAggregate(radius=2).Prefetch(2)"),
  ("rgb v2 radius1 MT", "RGBPS", ["BM3Dv2:sigma=3,0,5;radius=1"], "BM3Dv2_CPU(src, sigma=[3,0,5], radius=1).Prefetch(2)"),
 ]
 fails=0

@@ -413,38 +413,65 @@ inline PVideoFrame make_bm3d_dst(
 // ---------------------------------------------------------------------------
 
 class VAggregate : public GenericVideoFilter {
-    PClip src_;
+    PClip src_;               // may be null (legacy "BM3D_VAggregate(radius=r)" form)
     VideoInfo src_vi_;
     PlaneLayout layout_;
-    int radius_;
+    int radius_ {};
     bool explicit_planes_;
     bool process_[3] {};
     bool v8_;
 
 public:
     // planes: logical plane indices; empty -> taken from "BM3D_V_process"
+    // radius: < 0 -> derived from the clip heights or the "BM3D_V_radius" property
     VAggregate(
         PClip intermediate, PClip src, const std::vector<int> & planes,
-        bool explicit_planes, IScriptEnvironment * env
+        bool explicit_planes, int radius, IScriptEnvironment * env
     ) : GenericVideoFilter(intermediate), src_(src),
-        src_vi_(src->GetVideoInfo()), layout_(plane_layout(src_vi_)),
         explicit_planes_(explicit_planes), v8_(has_interface_v8(env))
     {
-        if (!is_float_planar(src_vi_)) {
+        if (!is_float_planar(vi)) {
             env->ThrowError("BM3D_VAggregate: only 32 bit float planar input supported");
         }
-        if (!vi.IsSameColorspace(src_vi_) || vi.width != src_vi_.width) {
-            env->ThrowError("BM3D_VAggregate: \"clip\" is not the V-BM3D output of \"src\"");
+
+        if (src_) {
+            src_vi_ = src_->GetVideoInfo();
+            if (!vi.IsSameColorspace(src_vi_) || vi.width != src_vi_.width) {
+                env->ThrowError("BM3D_VAggregate: \"clip\" is not the V-BM3D output of \"src\"");
+            }
+            if (vi.num_frames != src_vi_.num_frames) {
+                env->ThrowError("BM3D_VAggregate: \"clip\" and \"src\" must have the same number of frames");
+            }
+            const int ratio = src_vi_.height ? vi.height / src_vi_.height : 0;
+            if (ratio < 6 || vi.height % src_vi_.height || (ratio - 2) % 4) {
+                env->ThrowError(
+                    "BM3D_VAggregate: \"clip\" must be the output of BM3D with radius > 0 on \"src\"");
+            }
+            radius_ = (ratio - 2) / 4;
+            if (radius >= 0 && radius != radius_) {
+                env->ThrowError("BM3D_VAggregate: \"radius\" does not match the V-BM3D clip (%d)", radius_);
+            }
+        } else {
+            radius_ = radius;
+            if (radius_ < 0 && v8_ && vi.num_frames > 0) {
+                PVideoFrame frame = child->GetFrame(0, env);
+                int error = 0;
+                const int64_t r = env->propGetInt(env->getFramePropsRO(frame), "BM3D_V_radius", 0, &error);
+                if (!error) {
+                    radius_ = static_cast<int>(r);
+                }
+            }
+            if (radius_ <= 0) {
+                env->ThrowError("BM3D_VAggregate: give \"src\" or \"radius\" (the radius used in BM3D)");
+            }
+            const long long div = 2LL * (2 * radius_ + 1);
+            if (vi.height % div) {
+                env->ThrowError("BM3D_VAggregate: clip height does not match \"radius\" %d", radius_);
+            }
+            src_vi_ = vi;
+            src_vi_.height = static_cast<int>(vi.height / div);
         }
-        if (vi.num_frames != src_vi_.num_frames) {
-            env->ThrowError("BM3D_VAggregate: \"clip\" and \"src\" must have the same number of frames");
-        }
-        const int ratio = src_vi_.height ? vi.height / src_vi_.height : 0;
-        if (ratio < 6 || vi.height % src_vi_.height || (ratio - 2) % 4) {
-            env->ThrowError(
-                "BM3D_VAggregate: \"clip\" must be the output of BM3D with radius > 0 on \"src\"");
-        }
-        radius_ = (ratio - 2) / 4;
+        layout_ = plane_layout(src_vi_);
 
         for (int plane : planes) {
             if (plane < 0 || plane >= layout_.count) {
@@ -463,13 +490,14 @@ public:
     PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment * env) override {
         const int num_frames = src_vi_.num_frames;
         const int radius = radius_;
-        PVideoFrame src_frame = src_->GetFrame(n, env);
 
         std::vector<PVideoFrame> vbm3d_frames;
         vbm3d_frames.reserve(2 * radius + 1);
         for (int i = n - radius; i <= n + radius; ++i) {
             vbm3d_frames.emplace_back(child->GetFrame(std::clamp(i, 0, num_frames - 1), env));
         }
+        // without "src", frame properties come from the intermediate frame
+        PVideoFrame src_frame = src_ ? src_->GetFrame(n, env) : vbm3d_frames[radius];
 
         bool process[3] { process_[0], process_[1], process_[2] };
         if (!explicit_planes_) {
@@ -487,8 +515,17 @@ public:
         }
 
         PVideoFrame dst = new_frame(src_vi_, src_frame, v8_, env);
+        if (v8_ && !src_) {
+            AVSMap * props = env->getFramePropsRW(dst);
+            env->propDeleteKey(props, "BM3D_V_radius");
+            env->propDeleteKey(props, "BM3D_V_process");
+        }
         if (layout_.has_alpha) {
-            copy_plane(dst, src_frame, PLANAR_A);
+            if (src_) {
+                copy_plane(dst, src_frame, PLANAR_A);
+            } else {
+                zero_plane(dst, PLANAR_A);
+            }
         }
 
         std::vector<float> buffer;
@@ -497,12 +534,16 @@ public:
         for (int logical = 0; logical < layout_.count; ++logical) {
             const int plane = layout_.ids[logical];
             if (!process[logical]) {
-                copy_plane(dst, src_frame, plane);
+                if (src_) {
+                    copy_plane(dst, src_frame, plane);
+                } else {
+                    zero_plane(dst, plane);  // nothing to copy from without "src"
+                }
                 continue;
             }
 
-            const int width = src_frame->GetRowSize(plane) / static_cast<int>(sizeof(float));
-            const int height = src_frame->GetHeight(plane);
+            const int width = dst->GetRowSize(plane) / static_cast<int>(sizeof(float));
+            const int height = dst->GetHeight(plane);
             const std::ptrdiff_t agg_stride = vbm3d_frames[0]->GetPitch(plane) / sizeof(float);
             const std::ptrdiff_t dst_stride = dst->GetPitch(plane) / sizeof(float);
 
@@ -550,6 +591,8 @@ public:
     }
 };
 
+// BM3D_VAggregate(clip, clip "src", int[] "planes", int "radius")
+// The old AviSynth port's form BM3D_VAggregate(clip, radius=r) is accepted too.
 inline AVSValue __cdecl CreateVAggregate(AVSValue args, void *, IScriptEnvironment * env) {
     std::vector<int> planes;
     const bool explicit_planes = args[2].Defined();
@@ -558,10 +601,15 @@ inline AVSValue __cdecl CreateVAggregate(AVSValue args, void *, IScriptEnvironme
             planes.push_back(args[2][i].AsInt());
         }
     }
-    return new VAggregate(args[0].AsClip(), args[1].AsClip(), planes, explicit_planes, env);
+    const int radius = args[3].AsInt(-1);
+    if (args[3].Defined() && radius <= 0) {
+        env->ThrowError("BM3D_VAggregate: \"radius\" must be positive");
+    }
+    PClip src = args[1].Defined() ? args[1].AsClip() : nullptr;
+    return new VAggregate(args[0].AsClip(), src, planes, explicit_planes, radius, env);
 }
 
-inline constexpr const char * kVAggregateArgs = "cc[planes]i*";
+inline constexpr const char * kVAggregateArgs = "c[src]c[planes]i*[radius]i";
 
 // ---------------------------------------------------------------------------
 // BM3Dv2: BM3D followed by VAggregate when radius > 0
@@ -621,7 +669,7 @@ inline AVSValue v2_compose(
         return result;
     }
 
-    return new VAggregate(result.AsClip(), args[ARG_CLIP].AsClip(), planes, true, env);
+    return new VAggregate(result.AsClip(), args[ARG_CLIP].AsClip(), planes, true, -1, env);
 }
 
 // ---------------------------------------------------------------------------

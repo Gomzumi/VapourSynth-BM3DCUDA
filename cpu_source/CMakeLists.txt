@@ -30,6 +30,11 @@ elseif ((CMAKE_CXX_COMPILER_ID STREQUAL "MSVC") OR
 
 endif()
 
+# Windows: same DLL name as the earlier AviSynth port, so it replaces it in place
+if (WIN32)
+    set_target_properties(bm3dcpu PROPERTIES OUTPUT_NAME "BM3DCPU_AVS")
+endif()
+
 install(TARGETS bm3dcpu
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

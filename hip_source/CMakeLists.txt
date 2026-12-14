@@ -29,6 +29,11 @@ target_link_libraries(bm3dhip_kernel hip::device)
 add_library(bm3dhip SHARED)
 target_link_libraries(bm3dhip bm3dhip_source bm3dhip_kernel)
 
+# Windows: same DLL name as the earlier AviSynth port, so it replaces it in place
+if (WIN32)
+    set_target_properties(bm3dhip PROPERTIES OUTPUT_NAME "BM3DHIP_AVS")
+endif()
+
 install(TARGETS bm3dhip
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

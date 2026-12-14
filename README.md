@@ -41,7 +41,7 @@ BM3Dv2_xxx(... same arguments ...,
            string "temporal_mode", int "rolling_chunk",
            int "rolling_cache_chunks", int "rolling_cache_limit")
 
-BM3D_VAggregate(clip clip, clip src, int[] "planes")
+BM3D_VAggregate(clip clip, clip "src", int[] "planes", int "radius")
 ```
 
 The input must be 32-bit float planar: `Y32`, `YUV420PS`/`YUV422PS`/`YUV444PS`
@@ -106,22 +106,39 @@ themselves to the number of resource sets set by `fast` (4 when true, 1 when fal
 ### BM3D with radius > 0 and BM3D_VAggregate
 
 `BM3D_xxx(radius=r)` with `r > 0` returns the V-BM3D intermediate clip: the same
-format, `2 * (2r + 1)` times as tall. It must be passed to `BM3D_VAggregate(src=...)`
-with the original clip; `BM3Dv2_xxx` does both steps for you. Without `planes`,
-`BM3D_VAggregate` reads the processed planes from the `BM3D_V_process` frame
-property set by BM3D (`planes` are logical indices: 0,1,2 = Y,U,V or R,G,B).
+format, `2 * (2r + 1)` times as tall. Pass it to `BM3D_VAggregate`; `BM3Dv2_xxx` does
+both steps for you.
+
+- `BM3D_VAggregate(src=...)` with the original clip (as upstream): planes that were
+  not processed, alpha and frame properties come from `src`. `radius` is derived from
+  the clip heights.
+- `BM3D_VAggregate(radius=r)` without `src`: the form used by the earlier AviSynth
+  port (`BM3D_CUDA(sigma=0.5, radius=2).BM3D_VAggregate(radius=2)`), so existing
+  scripts such as SMDegrain keep working. Without `src`, unprocessed planes and alpha
+  are output as 0, so give `src` when a plane has `sigma=0`. `radius` may be omitted
+  if the clip carries the `BM3D_V_radius` frame property (set by BM3D).
+
+`planes` (logical indices: 0,1,2 = Y,U,V or R,G,B) is optional; by default the
+processed planes are read from the `BM3D_V_process` frame property set by BM3D.
 
 ### BM3D_SYCL_DeviceInfo
 
 `BM3D_SYCL_DeviceInfo(int "device_id")` returns a multi-line string describing the
 SYCL device (e.g. show it with `Subtitle(..., lsp=0)`).
 
+## Replacing the earlier AviSynth port
+
+WolframRhodium's earlier AviSynth build (`BM3DCUDA_AVS` test10, 2021) used the same
+function names. On Windows this port's DLLs keep its file names (`BM3DCPU_AVS.dll`,
+`BM3DCUDA_AVS.dll`, plus `BM3DCUDA_RTC_AVS.dll`, `BM3DHIP_AVS.dll`, `BM3DSYCL_AVS.dll`).
+Delete the old `BM3D_VAggregate_AVS.dll`: `BM3D_VAggregate` is now inside every plugin.
+
 ## Differences from the VapourSynth plugin
 
 - Function names carry the backend (`BM3D_CUDA` instead of `bm3dcuda.BM3D`), and
   `VAggregate` is `BM3D_VAggregate`.
-- `BM3D_VAggregate` derives `radius` from the clip height like upstream; `planes` is
-  optional (see above).
+- `BM3D_VAggregate` accepts upstream's `src` form and the earlier AviSynth port's
+  `radius` form; `planes` is optional (see above).
 - Input planes with any pitch are accepted (e.g. after `Crop`); upstream assumes equal
   strides for source, reference and output frames.
 - Upstream `bm3dcpu.BM3Dv2` with `radius > 0` fails on greyscale input; it works here.

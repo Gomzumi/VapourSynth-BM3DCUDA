@@ -25,6 +25,11 @@ add_sycl_to_target(
 # for aot compilation for gpus
 target_compile_options(bm3dsycl PRIVATE -fsycl -fsycl-targets=spir64,spir64_gen)
 
+# Windows: same DLL name as the earlier AviSynth port, so it replaces it in place
+if (WIN32)
+    set_target_properties(bm3dsycl PROPERTIES OUTPUT_NAME "BM3DSYCL_AVS")
+endif()
+
 install(TARGETS bm3dsycl
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

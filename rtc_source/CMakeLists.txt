@@ -44,6 +44,11 @@ else()
         target_link_libraries(bm3dcuda_rtc PRIVATE CUDA::nvrtc)
     endif()
 
+    # Windows: same DLL name as the earlier AviSynth port, so it replaces it in place
+    if (WIN32)
+        set_target_properties(bm3dcuda_rtc PROPERTIES OUTPUT_NAME "BM3DCUDA_RTC_AVS")
+    endif()
+
     install(TARGETS bm3dcuda_rtc
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
