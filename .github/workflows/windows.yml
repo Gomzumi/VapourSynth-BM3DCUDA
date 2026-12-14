@@ -71,16 +71,25 @@ jobs:
 
     - name: Configure, build, install (CPU)
       shell: bash
-      run: cmake -S . -B build_cpu -G Ninja -LA
-          -D CMAKE_BUILD_TYPE=Release
-          -D ENABLE_CUDA=OFF
-          -D ENABLE_CPU=ON
-          -D AVISYNTH_INCLUDE_DIRECTORY="$(pwd)\avsplus\avs_core\include"
-          -D CMAKE_CXX_COMPILER="clang++.exe"
-          -D CMAKE_CXX_FLAGS="-ffast-math"
+      # Use the clang that ships with Visual Studio: the VS STL rejects older
+      # standalone LLVM installs ("STL1000: Unexpected compiler version").
+      run: |
+        CLANG_CL="$(cygpath -m "$VCINSTALLDIR")Tools/Llvm/x64/bin/clang-cl.exe"
+        if [ ! -f "$CLANG_CL" ]; then
+          echo "::error::clang-cl from Visual Studio not found at $CLANG_CL"
+          exit 1
+        fi
+        "$CLANG_CL" --version
+        cmake -S . -B build_cpu -G Ninja -LA \
+          -D CMAKE_BUILD_TYPE=Release \
+          -D ENABLE_CUDA=OFF \
+          -D ENABLE_CPU=ON \
+          -D AVISYNTH_INCLUDE_DIRECTORY="$(pwd)\avsplus\avs_core\include" \
+          -D CMAKE_CXX_COMPILER="$CLANG_CL" \
+          -D CMAKE_CXX_FLAGS="/EHsc /clang:-ffast-math" \
           -D CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
-        && cmake --build build_cpu --verbose
-        && cmake --install build_cpu --prefix install
+        cmake --build build_cpu --verbose
+        cmake --install build_cpu --prefix install
 
     - name: Prepare artifact
       shell: bash
