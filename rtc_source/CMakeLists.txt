@@ -11,10 +11,10 @@ if (CMAKE_SIZEOF_VOID_P EQUAL 4)
 else()
     find_package(CUDAToolkit REQUIRED)
 
-    add_library(bm3dcuda_rtc SHARED source.cpp)
+    add_library(bm3dcuda_rtc SHARED source.cpp rtc_core.hpp kernel.hpp)
     target_include_directories(bm3dcuda_rtc PRIVATE 
-        ${VAPOURSYNTH_INCLUDE_DIRECTORY} 
-        ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
+        ${AVISYNTH_INCLUDE_DIRECTORY} 
+        ${CUDAToolkit_INCLUDE_DIRS})
     set_target_properties(bm3dcuda_rtc PROPERTIES 
         CXX_EXTENSIONS OFF
         CXX_STANDARD 20

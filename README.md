@@ -1,236 +1,168 @@
-# VapourSynth-BM3DCUDA
+# AviSynth-BM3DCUDA
 
-Copyright© 2021 WolframRhodium
+BM3D / V-BM3D denoising for **AviSynth+**, ported from
+[VapourSynth-BM3DCUDA](https://github.com/WolframRhodium/VapourSynth-BM3DCUDA)
+(Copyright © 2021 WolframRhodium, GPL-2.0-or-later) at upstream version 2.6
+(commit `b28d362`).
 
-BM3D denoising filter for VapourSynth, implemented in CUDA.
+The GPU kernels and CPU (AVX2) kernels are the upstream code, unchanged; only the
+host-side glue was rewritten for the AviSynth+ API. The CPU backend produces output
+bit-identical to the VapourSynth `bm3dcpu` plugin.
 
-## Description
+## Backends
 
-- Please check [VapourSynth-BM3D](https://github.com/HomeOfVapourSynthEvolution/VapourSynth-BM3D).
+| Plugin file | Functions | Requirement |
+|---|---|---|
+| `bm3dcpu` | `BM3D_CPU`, `BM3Dv2_CPU` | CPU with AVX2 |
+| `bm3dcuda` | `BM3D_CUDA`, `BM3Dv2_CUDA` | NVIDIA GPU (see the CUDA architectures in the build) |
+| `bm3dcuda_rtc` | `BM3D_RTC`, `BM3Dv2_RTC` | NVIDIA GPU; kernels compiled at run time with NVRTC |
+| `bm3dhip` | `BM3D_HIP`, `BM3Dv2_HIP` | AMD GPU (ROCm / HIP SDK) |
+| `bm3dsycl` | `BM3D_SYCL`, `BM3Dv2_SYCL`, `BM3D_SYCL_DeviceInfo` | SYCL device (Intel oneAPI DPC++) |
 
-- The `_rtc` version compiles GPU code at runtime, which might runs faster than standard version at the cost of a slight overhead.
+Every plugin also registers `BM3D_VAggregate` (the same code in each, so loading
+several plugins is fine).
 
-- The `cpu` version is implemented in AVX and AVX2 intrinsics, serves as a reference implementation on CPU. However, _bitwise identical_ outputs are not guaranteed across CPU and CUDA implementations.
+AviSynth+ 3.7 or newer is recommended (frame properties are used to pass V-BM3D
+information between filters; older interfaces still work but `BM3D_VAggregate`
+then needs `planes`).
 
-## Requirements
+## Usage
 
-- CPU with AVX support.
+```
+BM3D_xxx(clip clip, clip "ref", float[] "sigma", int[] "block_step", int[] "bm_range",
+         int "radius", int[] "ps_num", int[] "ps_range", bool "chroma", bool "zero_init",
+         # GPU backends:
+         int "device_id", bool "fast", int "extractor_exp",
+         # RTC only:
+         string[] "bm_error_s", string[] "transform_2d_s", string[] "transform_1d_s")
 
-- CUDA-enabled GPU(s) of [compute capability](https://developer.nvidia.com/cuda-gpus) 5.0 or higher (Maxwell+).
+BM3Dv2_xxx(... same arguments ...,
+           # CUDA and RTC only:
+           string "temporal_mode", int "rolling_chunk",
+           int "rolling_cache_chunks", int "rolling_cache_limit")
 
-- GPU driver 450 or newer.
-
-The minimum requirement on compute capability is 3.5, which requires manual compilation (specifying nvcc flag `-gencode arch=compute_35,code=sm_35`).
-
-The `cpu` version does not require any external libraries but requires AVX2 support on CPU in addition.
-
-## Parameters
-
-```python3
-{bm3dcuda, bm3dcuda_rtc, bm3dcpu}.BM3D(clip clip[, clip ref=None, float[] sigma=3.0, int[] block_step=8, int[] bm_range=9, int radius=0, int[] ps_num=2, int[] ps_range=4, bint chroma=False, int device_id=0, bool fast=True, int extractor_exp=0])
+BM3D_VAggregate(clip clip, clip src, int[] "planes")
 ```
 
-CUDA and CUDA RTC provide execution selection on `BM3Dv2`:
+The input must be 32-bit float planar: `Y32`, `YUV420PS`/`YUV422PS`/`YUV444PS`
+(and their alpha variants), or planar RGB(A) float. Alpha is never filtered; it is
+copied from the source.
 
-```python3
-{bm3dcuda, bm3dcuda_rtc}.BM3Dv2(clip[, ..., temporal_mode="rolling", rolling_chunk=4, rolling_cache_chunks=1, rolling_cache_limit=16])
+Array arguments take one value per plane (`sigma=[5, 3, 3]`) or a single value
+(`sigma=5`); missing entries repeat the previous one. Planes are ordered Y,U,V for
+YUV and **R,G,B** for planar RGB.
+
+Typical scripts:
+
+```
+# spatial, basic + final estimate
+src   = last.ConvertBits(32)
+basic = src.BM3Dv2_CUDA(sigma=[3, 2, 2])
+final = src.BM3Dv2_CUDA(ref=basic, sigma=[3, 2, 2])
+
+# temporal (V-BM3D), one call per estimate
+vbasic = src.BM3Dv2_CUDA(sigma=3, radius=2)
+vfinal = src.BM3Dv2_CUDA(ref=vbasic, sigma=3, radius=2)
+
+# the same with the low-level interface
+vbasic = src.BM3D_CPU(sigma=3, radius=2).BM3D_VAggregate(src)
+vfinal = src.BM3D_CPU(ref=vbasic, sigma=3, radius=2).BM3D_VAggregate(src)
+
+# CBM3D on YUV444, chroma matched on luma
+src.ConvertToYUV444().BM3Dv2_RTC(sigma=[3, 3, 3], chroma=true)
 ```
 
-- clip:
+Add `Prefetch(n)` as usual; all filters are `MT_NICE_FILTER`. GPU filters limit
+themselves to the number of resource sets set by `fast` (4 when true, 1 when false).
 
-    The input clip. Must be of 32 bit float format. Each plane is denoised separately if `chroma` is set to `False`. Data of unprocessed planes is undefined for the public intermediate-frame path; rolling `BM3Dv2` copies them from the source. Frame properties of the output clip are copied from it.
+### Parameters
 
-- ref:
+- **clip**: input clip.
+- **ref**: reference clip (same format, size and length). Used for block matching and
+  as the pilot for empirical Wiener filtering, i.e. the "final" estimate.
+- **sigma**: denoising strength per plane. Default `3`. A plane with `sigma=0` is not
+  processed (copied from the source).
+- **block_step**, **bm_range**, **radius**, **ps_num**, **ps_range**: as in
+  VapourSynth-BM3D. Defaults `8`, `9`, `0`, `2`, `4`. Lowering `block_step` reduces
+  blocking artifacts at the cost of speed. A large `ps_num` is not recommended.
+- **chroma**: CBM3D. Requires YUV444; block matching on Y is used for U and V, and only
+  the first value of the per-plane arguments is used. Default `false`.
+- **zero_init**: zero the unprocessed planes of the V-BM3D intermediate clip. Default `true`.
+- **device_id**: GPU to use. Default `0`.
+- **fast**: multi-threaded transfers between CPU and GPU at the cost of 4x GPU memory.
+  Default `true`.
+- **extractor_exp**: deterministic (bitwise reproducible) GPU output via pre-rounding;
+  use a positive value ≥ 3. Default `0` (off).
+- **bm_error_s** (RTC): block-matching cost: `ssd`, `sad`, `zssd`, `zsad`, `ssd/norm`.
+- **transform_2d_s**, **transform_1d_s** (RTC): `dct`, `haar`, `wht`, `bior1.5`.
+- **temporal_mode** (`BM3Dv2_CUDA` / `BM3Dv2_RTC`): `"rolling"` (default when
+  `radius > 0`) or `"legacy"` (BM3D + VAggregate).
+- **rolling_chunk**, **rolling_cache_chunks**, **rolling_cache_limit**: rolling mode
+  tuning, all in `[1, 64]`, defaults `4`, `1`, `16`. For linear encoding,
+  `rolling_chunk=16` favours throughput; for scrubbing in an editor,
+  `rolling_chunk=4, rolling_cache_chunks=2` is a lower-latency start. See upstream
+  notes for details.
 
-    The reference clip. Must be of the same format, width, height, number of frames as `clip`.
+### BM3D with radius > 0 and BM3D_VAggregate
 
-    Used in block-matching and as the reference in empirical Wiener filtering, i.e. `bm3d.Final` / `bm3d.VFinal`:
+`BM3D_xxx(radius=r)` with `r > 0` returns the V-BM3D intermediate clip: the same
+format, `2 * (2r + 1)` times as tall. It must be passed to `BM3D_VAggregate(src=...)`
+with the original clip; `BM3Dv2_xxx` does both steps for you. Without `planes`,
+`BM3D_VAggregate` reads the processed planes from the `BM3D_V_process` frame
+property set by BM3D (`planes` are logical indices: 0,1,2 = Y,U,V or R,G,B).
 
-    ```python3
-    basic = core.{bm3dcpu, bm3dcuda, bm3dcuda_rtc}.BM3D(src, radius=0)
-    final = core.{bm3d...}.BM3D(src, ref=basic, radius=0)
+### BM3D_SYCL_DeviceInfo
 
-    vbasic = core.{bm3d...}.BM3D(src, radius=radius_nonzero).bm3d.VAggregate(radius=radius_nonzero)
-    vfinal = core.{bm3d...}.BM3D(src, ref=vbasic, radius=r).bm3d.VAggregate(radius=r)
-    
-    # alternatively, using the v2 interface
-    basic_or_vbasic = core.{bm3dcpu, bm3dcuda, bm3dcuda_rtc}.BM3Dv2(src, radius=r)
-    final_or_vfinal = core.{bm3d...}.BM3Dv2(src, ref=basic_or_vbasic, radius=r)
-    ```
+`BM3D_SYCL_DeviceInfo(int "device_id")` returns a multi-line string describing the
+SYCL device (e.g. show it with `Subtitle(..., lsp=0)`).
 
-    corresponds to the followings (ignoring color space handling and other differences in implementation), respectively
+## Differences from the VapourSynth plugin
 
-    ```python3
-    basic = core.bm3d.Basic(clip)
-    final = core.bm3d.Final(basic, ref=basic)
+- Function names carry the backend (`BM3D_CUDA` instead of `bm3dcuda.BM3D`), and
+  `VAggregate` is `BM3D_VAggregate`.
+- `BM3D_VAggregate` derives `radius` from the clip height like upstream; `planes` is
+  optional (see above).
+- Input planes with any pitch are accepted (e.g. after `Crop`); upstream assumes equal
+  strides for source, reference and output frames.
+- Upstream `bm3dcpu.BM3Dv2` with `radius > 0` fails on greyscale input; it works here.
+- The CPU backend is built as one AVX2 DLL instead of one DLL per `-mtune` target,
+  because AviSynth+ autoloads every plugin in its folder.
 
-    vbasic = core.bm3d.VBasic(src, radius=r).bm3d.VAggregate(radius=r, sample=1)
-    vfinal = core.bm3d.VFinal(src, ref=vbasic, radius=r).bm3d.VAggregate(radius=r)
-    ```
+## Building
 
-- sigma:
-    The strength of denoising for each plane.
+Requirements: CMake ≥ 3.20, a C++20 compiler, AviSynth+ headers
+(`avs_core/include` of the AviSynth+ source tree, or an installed SDK), plus the
+toolkit of each GPU backend you enable.
 
-    The strength is similar (but not strictly equal) as `VapourSynth-BM3D` due to differences in implementation. (coefficient normalization is not implemented, for example)
-
-    Default `[3,3,3]`.
-
-- block_step, bm_range, radius, ps_num, ps_range:
-
-    Same as those in `VapourSynth-BM3D`.
-
-    If `chroma` is set to `True`, only the first value is in effect.
-
-    Otherwise an array of values may be specified for each plane (except `radius`).
-    
-    **Note**: It is generally not recommended to take a large value of `ps_num` as current implementations do not take duplicate block-matching candidates into account during temporary searching, which may leads to regression in denoising quality. This issue is not present in `VapourSynth-BM3D`.
-
-    **Note2**: Lowering the value of "block_step" will be useful in reducing blocking artifacts at the cost of slower processing.
-
-- chroma:
-
-    CBM3D algorithm. `clip` must be of `YUV444PS` format.
-
-    Y channel is used in block-matching of chroma channels.
-
-    Default `False`.
-
-- device_id:
-
-    Set GPU to be used.
-
-    Default `0`.
-
-- fast:
-
-    Multi-threaded copy between CPU and GPU at the expense of 4x memory consumption.
-
-    Default `True`.
-
-- extractor_exp:
-
-    Used for deterministic (bitwise) output. This parameter is not present in the `cpu` version since the implementation always produces deterministic output.
-
-    [Pre-rounding](https://ieeexplore.ieee.org/document/6545904) is employed for associative floating-point summation.
-
-    The value should be a positive integer not less than 3, and may need to be higher depending on the source video and filter parameters.
-
-    Default `0`. (non-determinism)
-
-- temporal_mode, rolling_chunk, rolling_cache_chunks, rolling_cache_limit:
-
-    `temporal_mode` selects temporal execution for `radius > 0`. `"rolling"`
-    is the default and uses one CUDA stream and one resource set to build
-    aligned output chunks. `"legacy"` composes public `BM3D` and
-    `VAggregate`. These are the only accepted temporal modes. `fast` is
-    accepted in rolling mode for API compatibility but has no effect.
-
-    `rolling_chunk` sets the rolling chunk size in the range `[1, 64]` and
-    defaults to `4`. It may only be supplied with `temporal_mode="rolling"`.
-    Rolling mode requires `radius > 0`.
-
-    `rolling_cache_chunks` sets the number of completed chunks retained in the
-    rolling output cache, in the range `[1, 64]`, and defaults to `1`. It may
-    only be supplied with `temporal_mode="rolling"`. A value greater than one
-    keeps an LRU cache of final VapourSynth frames for random access; it does
-    not allocate another CUDA resource, stream, or graph and does not add GPU
-    work on cache hits. The tradeoff is host frame memory proportional to
-    `rolling_chunk * rolling_cache_chunks` (plus normal VapourSynth frame
-    overhead).
-
-    `rolling_cache_limit` bounds adaptive cache growth in the range `[1, 64]`
-    and defaults to `16`. When `rolling_cache_chunks` is omitted, rolling
-    grows its cache up to this limit after repeated chunk reuse. Supplying
-    `rolling_cache_chunks` explicitly keeps a fixed cache size unless a larger
-    `rolling_cache_limit` is also requested.
-
-## Notes
-
-- `bm3d.VAggregate` should be called after temporal filtering, as in `VapourSynth-BM3D`. Alternatively, you may use the `BM3Dv2()` interface for both spatial and temporal denoising in one step.
-
-- For CUDA and CUDA RTC, `BM3Dv2(radius > 0)` uses rolling temporal BM3D and
-  final GPU aggregation by default. The public `BM3D(radius > 0)` and
-  `VAggregate` interfaces retain their existing intermediate-frame behavior.
-
-- CUDA rolling chunks are aligned by
-  `floor(frame / rolling_chunk) * rolling_chunk`. The filter retains one
-  completed chunk of final VapourSynth frames by default. Requests inside that
-  cache are hits; a request outside it recomputes the aligned chunk. Set
-  `rolling_cache_chunks > 1` to retain several completed chunks in an LRU
-  cache and reduce repeated work for bounded random-access working sets. A
-  partial final chunk uses replicated end frames internally and caches only
-  valid output frames.
-
-- Rolling uploads one `rolling_chunk + 4 * radius` source slab (and one
-  reference slab for final estimation), computes
-  `rolling_chunk + 2 * radius` temporal centers in order, and transfers only
-  normalized output frames to the host. Larger chunks amortize halo work but
-  increase GPU accumulators, pinned staging memory, retained frame memory, and
-  latency for a random-access miss.
-
-- For mostly linear rendering, `rolling_chunk=16, rolling_cache_chunks=1`
-  favors throughput. For interactive access or a small downstream temporal
-  window, `rolling_chunk=4, rolling_cache_chunks=2` is a lower-latency starting
-  point. Fully unpredictable random access can still cause rolling chunk
-  misses; increase `rolling_cache_limit` when the working set is bounded.
-
-- RTC rolling uses one device resource, one stream, and one Driver API graph.
-  A completed chunk is retained in a frame cache by default; cache misses
-  stage the source/reference halo, serialize graph execution, and insert the
-  result into the bounded LRU cache. `rolling_cache_chunks` changes only the
-  number of retained final chunks.
-  `fast` is accepted for API compatibility but does not change rolling's
-  resource count. Partial final chunks cache only valid output frames.
-
-- `VAggregate(planes=...)` accepts each plane at most once. Plane indices must be non-negative and smaller than the number of planes in `src`.
-
-- The `_rtc` version has three additional experimental parameters:
-
-    - bm_error_s: (string)
-
-        Specify cost for block similarity measurement.
-
-        Currently implemented costs: 
-        `SSD` (Sum of Squared Differences), 
-        `SAD` (Sum of Absolute Differences), 
-        `ZSSD` (Zero-mean SSD), 
-        `ZSAD` (Zero-mean SAD), 
-        `SSD/NORM`.
-
-        Default `SSD`.
-
-    - transform_2d_s/transform_1d_s: (string)
-
-        Specify type of transform.
-
-        Currently implemented transforms: 
-        `DCT` (Discrete Cosine Transform), 
-        `Haar` (Haar Transform), 
-        `WHT` (Walsh–Hadamard Transform), 
-        `Bior1.5` (transform based on a bi-orthogonal spline wavelet).
-
-        Default `DCT`.
-
-    These features are not implemented in the standard version due to performance and binary size concerns.
-
-## Statistics
-
-GPU memory consumptions:
-
-`(ref ? 4 : 3) * (chroma ? 3 : 1) * (fast ? 4 : 1) * (2 * radius + 1) * size_of_a_single_frame`
-
-For the rolling CUDA/RTC `BM3Dv2(radius > 0)` path, one stream holds a
-source slab, one `2 * radius + 1`-slice scratch result, and
-`rolling_chunk` weighted accumulators. Pinned host memory holds the source slab
-and normalized chunk outputs. The filter additionally retains
-`rolling_cache_chunks * rolling_chunk` normal VapourSynth output frames (or
-fewer for the final partial chunk).
-
-## Compilation
-- The CMake configuration of `BM3DCUDA_RTC` links to NVRTC static library by default, which requires CUDA 11.5 or later.
-
-```bash
-cmake -S . -B build -D CMAKE_BUILD_TYPE=Release -D CMAKE_CUDA_FLAGS="--threads 0 --use_fast_math -Wno-deprecated-gpu-targets" -D CMAKE_CUDA_ARCHITECTURES="50;61-real;75-real;86"
-
-cmake --build build --config Release
 ```
+git clone --depth 1 https://github.com/AviSynth/AviSynthPlus.git avsplus
+cmake -S . -B build -G Ninja -D CMAKE_BUILD_TYPE=Release \
+      -D AVISYNTH_INCLUDE_DIRECTORY=avsplus/avs_core/include \
+      -D ENABLE_CPU=ON -D ENABLE_CUDA=ON \
+      -D CMAKE_CUDA_ARCHITECTURES="75;86-real;89-real;120-real"
+cmake --build build
+cmake --install build --prefix install
+```
+
+Options: `ENABLE_CPU` (ON), `ENABLE_CUDA` (ON, builds CUDA and RTC), `ENABLE_HIP`
+(OFF), `ENABLE_SYCL` (OFF), `USE_NVRTC_STATIC` (ON, links NVRTC statically into the
+RTC plugin, needs CUDA ≥ 11.5). HIP and SYCL builds use the same toolchain setup as
+upstream (`find_package(HIP)` / `find_package(IntelSYCL)`).
+
+The GitHub Actions workflow `.github/workflows/windows.yml` builds the CPU, CUDA and
+RTC plugins for Windows x64. It runs only when started by hand; the release tag is
+typed in at run time (leave it empty to only build).
+
+## Source layout
+
+- `common/avs_common.hpp`: AviSynth+ glue shared by all backends (argument parsing,
+  `BM3D_VAggregate`, `BM3Dv2` composition, rolling cache).
+- `*/source.cpp`: backend glue.
+- Taken verbatim from upstream: `source/kernel.cu`, `rtc_source/kernel.hpp`,
+  `hip_source/kernel.hip.cpp`, `sycl_source/kernel.cpp`, `cpu_source/cpuid.h`, plus
+  the extracted `cpu_source/kernel.hpp` and `rtc_source/rtc_core.hpp`.
+  `tools/sync_upstream.sh /path/to/VapourSynth-BM3DCUDA` regenerates them.
+
+## License
+
+GPL-2.0-or-later, as upstream. See `LICENSE`.

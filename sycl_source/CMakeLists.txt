@@ -10,7 +10,7 @@ find_package(IntelSYCL REQUIRED CONFIG)
 
 add_library(bm3dsycl SHARED source.cpp kernel.cpp)
 
-target_include_directories(bm3dsycl PRIVATE ${VAPOURSYNTH_INCLUDE_DIRECTORY})
+target_include_directories(bm3dsycl PRIVATE ${AVISYNTH_INCLUDE_DIRECTORY})
 
 set_target_properties(bm3dsycl PROPERTIES
     CXX_EXTENSIONS OFF

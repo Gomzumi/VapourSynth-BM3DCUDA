@@ -6,7 +6,7 @@ find_package(HIP REQUIRED CONFIG)
 
 add_library(bm3dhip_source OBJECT source.cpp)
 target_include_directories(bm3dhip_source PRIVATE 
-    ${VAPOURSYNTH_INCLUDE_DIRECTORY}
+    ${AVISYNTH_INCLUDE_DIRECTORY}
     ${hip_INCLUDE_DIRS})
 set_target_properties(bm3dhip_source PROPERTIES 
     CXX_EXTENSIONS OFF

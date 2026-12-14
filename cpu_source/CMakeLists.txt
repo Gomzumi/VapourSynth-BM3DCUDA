@@ -3,15 +3,19 @@ cmake_minimum_required(VERSION 3.20)
 project(BM3DCPU VERSION 2.6 LANGUAGES CXX)
 
 add_library(bm3dcpu SHARED source.cpp)
-target_include_directories(bm3dcpu PRIVATE ${VAPOURSYNTH_INCLUDE_DIRECTORY})
-set_target_properties(bm3dcpu PROPERTIES 
+target_include_directories(bm3dcpu PRIVATE ${AVISYNTH_INCLUDE_DIRECTORY})
+set_target_properties(bm3dcpu PROPERTIES
     CXX_EXTENSIONS OFF
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON)
 
 if ((CMAKE_CXX_COMPILER_ID STREQUAL "GNU") OR (CMAKE_CXX_COMPILER_ID MATCHES "^(Apple)?Clang$"))
 
-    target_compile_options(bm3dcpu PRIVATE "-mavx2;-mfma;-mpopcnt")
+    if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_compile_options(bm3dcpu PRIVATE "/arch:AVX2")
+    else()
+        target_compile_options(bm3dcpu PRIVATE "-mavx2;-mfma;-mpopcnt")
+    endif()
 
 elseif (((CMAKE_CXX_COMPILER_ID STREQUAL "Intel") OR (CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")) AND
         (CMAKE_SYSTEM_NAME STREQUAL "Linux"))
